@@ -273,6 +273,18 @@ export function glow() {
   return tex(c);
 }
 
+/** Four-point star for coin glints: two long thin rays over a soft core. */
+export function flare() {
+  const [c, ctx] = canvas(256);
+  ctx.translate(128, 128);
+  for (const [sx, sy] of [[1, 0.05], [0.05, 1], [0.22, 0.22]]) {
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 128);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.35, 'rgba(255,255,255,0.3)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.save(); ctx.scale(sx, sy); ctx.fillStyle = g; ctx.fillRect(-128, -128, 256, 256); ctx.restore();
+  }
+  return tex(c);
+}
+
 export function dot() {
   const [c, ctx] = canvas(64);
   const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);

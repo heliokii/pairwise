@@ -151,14 +151,20 @@ export function createScene(canvas, { reduced = false } = {}) {
   usd.name = 'usd'; php.name = 'php'; pair.name = 'pair';
 
   const glowTex = T.glow();
-  const halo = (color, size) => {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }));
+  const halo = (color, size, map = glowTex) => {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map, color, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, opacity: 0 }));
     s.scale.setScalar(size); s.userData.size = size;
     return s;
   };
   // world-space, not coin children: a child halo swings in front of the face when the coin tilts
   const halos = [[usd, halo(0xffc865, 3.2)], [php, halo(0x6f7cff, 3.2)], [pair, halo(0xffc865, 3.6)]];
   scene.add(...halos.map(([, h]) => h));
+
+  /* ---- glints: a star on each coin's rim that flares while the coin turns through the light ---- */
+  const flareTex = T.flare();
+  const glints = [usd, php, pair].map((coin) => [coin, halo(0xfff1d6, 1.4, flareTex)]);
+  scene.add(...glints.map(([, g]) => g));
+  const nrm = new THREE.Vector3();
 
   /* ---- card ---- */
   const cardGeo = new RoundedBoxGeometry(1.62, 2.57, 0.035, 6, 0.1);
@@ -263,38 +269,82 @@ export function createScene(canvas, { reduced = false } = {}) {
     trails.push({ mesh, head, curve, speed: t.speed });
   }
 
-  /* ---- coin streaks: a fading ribbon behind each coin while it travels ---- */
-  const N = 24;
+  /* ---- coin trails: one thin bright line streaming off each coin while it travels ---- */
+  const N = 64;
+  const white = new THREE.Color(1, 1, 1), lineCol = new THREE.Color();
   // [coin, ink on light sections, glow on dark ones]
-  const streaks = [[usd, 0x94701f, 0xffc865], [php, 0x2b35e0, 0x7d88ff], [pair, 0x94701f, 0xffc865]].map(([coin, ink, glow]) => {
+  const streaks = [[usd, 0xb07d14, 0xffd27a], [php, 0x2b35e0, 0x9aa4ff], [pair, 0xb07d14, 0xffd27a]].map(([coin, ink, glow]) => {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 8).fill(1), 4)); // white; alpha set per frame
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(N * 8), 4)); // set per frame
     geo.setIndex(Array.from({ length: N - 1 }, (_, i) => [2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2]).flat());
     const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
     mesh.frustumCulled = false;
     scene.add(mesh);
     const hist = Array.from({ length: N }, () => new THREE.Vector3());
-    return { coin, mesh, hist, ink: new THREE.Color(ink), glow: new THREE.Color(glow), amt: 0, primed: false };
+    return { coin, mesh, hist, ink: new THREE.Color(ink), glow: new THREE.Color(glow), amt: 0, acc: 0, primed: false };
   });
   function updateStreak(st, fx) {
     const { coin, mesh, hist } = st;
     if (!st.primed) { for (const v of hist) v.copy(coin.position); st.primed = true; }
     hist.unshift(hist.pop().copy(coin.position));
     st.amt += (Math.min(1, hist[0].distanceTo(hist[1]) * 14) - st.amt) * 0.12;
+    if (!reduced && coin.visible && st.amt > 0.05) {
+      st.acc += st.amt * 0.35;
+      if (st.acc >= 1) { shed(st, Math.floor(st.acc), 0.004, fx); st.acc %= 1; }
+    }
     mesh.visible = !reduced && coin.visible && st.amt > 0.02;
     if (!mesh.visible) return;
-    mesh.material.color.copy(st.ink).lerp(st.glow, fx);
+    // full strength from a moderate glide; a flip or a spin through the light flares it (glint is set by the glint pass)
+    const fast = Math.min(1, st.amt * 3 + (coin.userData.glint || 0) * 0.5);
+    const upp = (2 * halfH * (camera.position.z - coin.position.z)) / camera.position.z / pxH; // world units per pixel at the coin's depth
     const { position: pos, color: col } = mesh.geometry.attributes;
-    const r = 0.31 * coin.scale.x;
     for (let i = 0; i < N; i++) {
       const p = hist[i], a = hist[Math.max(0, i - 1)], b = hist[Math.min(N - 1, i + 1)];
       const l = Math.hypot(a.x - b.x, a.y - b.y) || 1;
       const nx = -(a.y - b.y) / l, ny = (a.x - b.x) / l; // across the direction of travel
-      const f = 1 - i / (N - 1), w = r * f, alpha = f * f * st.amt * 0.55;
+      const f = 1 - i / (N - 1);
+      // a solid core 1px wide at the tail, up to 3.5px at the head; MSAA smooths its edges
+      const w = upp * (0.5 + f * (0.5 + 0.75 * fast)), alpha = f * fast;
+      lineCol.copy(st.ink).lerp(st.glow, fx).lerp(white, f ** 6 * fx * 0.8); // on dark sections the head burns white
       pos.setXYZ(2 * i, p.x + nx * w, p.y + ny * w, p.z - 0.1);
       pos.setXYZ(2 * i + 1, p.x - nx * w, p.y - ny * w, p.z - 0.1);
-      col.setW(2 * i, alpha); col.setW(2 * i + 1, alpha);
+      col.setXYZW(2 * i, lineCol.r, lineCol.g, lineCol.b, alpha);
+      col.setXYZW(2 * i + 1, lineCol.r, lineCol.g, lineCol.b, alpha);
+    }
+    pos.needsUpdate = col.needsUpdate = true;
+  }
+
+  /* ---- gold dust: specks shed from a coin's rim that drift, fall and fade ---- */
+  const DUST = 160;
+  const dustGeo = new THREE.BufferGeometry();
+  dustGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(DUST * 3), 3));
+  dustGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(DUST * 4), 4)); // alpha 0 = unused
+  const specks = new THREE.Points(dustGeo, new THREE.PointsMaterial({ map: dotTex, size: 0.05, vertexColors: true, transparent: true, depthWrite: false }));
+  specks.frustumCulled = false;
+  specks.visible = !reduced;
+  const vel = new Float32Array(DUST * 3), life = new Float32Array(DUST), tint = new THREE.Color();
+  let nextSpeck = 0;
+  function shed(st, n, speed, fx) {
+    const { coin } = st, r = 0.62 * coin.scale.x, { position: pos, color: col } = dustGeo.attributes;
+    tint.copy(st.ink).lerp(st.glow, fx);
+    for (let j = 0; j < n; j++) {
+      const i = nextSpeck++ % DUST, a = Math.random() * TAU, s = speed * (0.5 + Math.random());
+      pos.setXYZ(i, coin.position.x + Math.cos(a) * r, coin.position.y + Math.sin(a) * r, coin.position.z);
+      vel.set([Math.cos(a) * s, Math.sin(a) * s + 0.004, (Math.random() - 0.5) * s], i * 3);
+      col.setXYZ(i, tint.r, tint.g, tint.b);
+      life[i] = 1;
+    }
+  }
+  function updateDust() {
+    const { position: pos, color: col } = dustGeo.attributes;
+    for (let i = 0; i < DUST; i++) {
+      if (life[i] <= 0) { col.setW(i, 0); continue; }
+      life[i] -= 0.01;
+      vel[i * 3 + 1] -= 0.0003; // gravity
+      for (let a = 0; a < 3; a++) vel[i * 3 + a] *= 0.985;
+      pos.setXYZ(i, pos.getX(i) + vel[i * 3], pos.getY(i) + vel[i * 3 + 1], pos.getZ(i) + vel[i * 3 + 2]);
+      col.setW(i, Math.max(0, life[i]) ** 1.5 * 0.9);
     }
     pos.needsUpdate = col.needsUpdate = true;
   }
@@ -329,7 +379,7 @@ export function createScene(canvas, { reduced = false } = {}) {
   }
   updateStacks(0);
 
-  scene.add(rings, beam, card, usd, php, pair, stackGroup);
+  scene.add(rings, beam, card, usd, php, pair, stackGroup, specks);
 
   /* ---- state that GSAP tweens ---- */
   const S = {
@@ -339,18 +389,20 @@ export function createScene(canvas, { reduced = false } = {}) {
   };
   const F = { usd: 0, php: 0, card: 0, pairX: 0, pairZ: 0, lift: 0 }; // user-driven spin offsets
   const LIFT = { usd: 0, php: 0 }; // a flipped coin rises toward the camera, 0 → 1 → 0
+  const FLASH = { usd: 0, php: 0, pair: 0 }; // glint flash on a flip or a landing, 1 → 0
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
   // entrance still to play, 1 → 0; added on top of the scroll pose so the two never fight
   const I = { card: reduced ? 0 : 1, usd: reduced ? 0 : 1, php: reduced ? 0 : 1 };
   if (!reduced) ['card', 'usd', 'php'].forEach((n, i) => gsap.to(I, { [n]: 0, duration: 2, delay: 0.1 + i * 0.15, ease: 'expo.out' }));
 
-  let halfW = 1, halfH = 1, mobile = false, k = 1;
+  let halfW = 1, halfH = 1, pxH = 1, mobile = false, k = 1;
   function resize() {
     // the canvas box, not innerHeight: mobile URL bars change one without the other
     const w = canvas.clientWidth || innerWidth, h = canvas.clientHeight || innerHeight;
     mobile = w <= 900; // same breakpoint as the CSS
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobile ? 1.5 : 2));
     renderer.setSize(w, h, false);
+    pxH = h;
     camera.aspect = w / h; camera.updateProjectionMatrix();
     halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.position.z;
     halfW = halfH * camera.aspect;
@@ -408,6 +460,22 @@ export function createScene(canvas, { reduced = false } = {}) {
     place(php, S.php, t, 2.1, { ry: F.php, z: LIFT.php * 0.9, y: LIFT.php * 0.2 }, I.php);
     place(pair, S.pair, t, 0.4, { rx: F.pairX, rz: F.pairZ, y: F.lift });
     for (const st of streaks) updateStreak(st, fx);
+    if (!reduced) updateDust();
+
+    for (const [coin, g] of glints) {
+      const u = coin.userData;
+      nrm.set(0, 0, 1).applyQuaternion(coin.quaternion);
+      const turn = u.n ? nrm.distanceTo(u.n) : 0; // how far the face turned since the last frame
+      (u.n ??= new THREE.Vector3()).copy(nrm);
+      u.glint = (u.glint || 0) + (Math.min(1, turn * 12) - (u.glint || 0)) * 0.12;
+      const a = reduced ? 0 : Math.max(u.glint, FLASH[coin.name]);
+      const r = 0.62 * coin.scale.x;
+      g.position.set(coin.position.x + r * 0.5, coin.position.y + r * 0.5, coin.position.z + r * 0.6); // upper rim, toward the key light
+      g.scale.setScalar(g.userData.size * coin.scale.x * (0.6 + 0.6 * a));
+      g.material.opacity = a * 0.9;
+      g.material.rotation = t * 0.4;
+      g.visible = coin.visible && a > 0.02;
+    }
 
     rings.position.set(X(S.rings.x), Y(S.rings.y), -1.5);
     rings.scale.setScalar(S.rings.s * k * 1.15);
@@ -459,8 +527,16 @@ export function createScene(canvas, { reduced = false } = {}) {
     ray.setFromCamera(ndc, camera);
     return ray.intersectObjects([usd, php, pair, card], false).find((h) => h.object.visible)?.object || null;
   };
+  // a shower of dust off one coin's rim and a flash on its glint
+  function sparkle(name, n) {
+    const st = streaks.find((s) => s.coin.name === name);
+    if (reduced || !st.coin.visible) return;
+    shed(st, n, 0.02, S.k.fx);
+    gsap.fromTo(FLASH, { [name]: 1 }, { [name]: 0, duration: 1, ease: 'power2.out' });
+  }
   function flip(name, turns = 1) {
     if (reduced) { F[name] += Math.PI * turns; return; }
+    sparkle(name, 16);
     // half a turn shows the other face; the extra full turn and the lift give it weight
     gsap.to(F, { [name]: `+=${Math.PI * turns + TAU}`, duration: 1.6, ease: 'expo.out' });
     gsap.timeline()
@@ -499,7 +575,7 @@ export function createScene(canvas, { reduced = false } = {}) {
     const result = tails ? 'tails' : 'heads';
     if (reduced) { Object.assign(F, { pairX: x, pairZ: z }); return Promise.resolve(result); }
     return new Promise((resolve) => {
-      gsap.timeline({ onComplete: () => resolve(result) })
+      gsap.timeline({ onComplete: () => { sparkle('pair', 28); resolve(result); } })
         .to(F, { pairX: x, duration: 1.6, ease: 'power2.out' }, 0)
         .to(F, { pairZ: z, duration: 1.6, ease: 'sine.inOut' }, 0)
         .to(F, { lift: 1.6, duration: 0.7, ease: 'power2.out' }, 0)
