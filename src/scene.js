@@ -338,10 +338,11 @@ export function createScene(canvas, { reduced = false } = {}) {
     k: { stacks: 0, fx: 0, beam: 0 },
   };
   const F = { usd: 0, php: 0, card: 0, pairX: 0, pairZ: 0, lift: 0 }; // user-driven spin offsets
+  const LIFT = { usd: 0, php: 0 }; // a flipped coin rises toward the camera, 0 → 1 → 0
   const pointer = { x: 0, y: 0, tx: 0, ty: 0 };
   // entrance still to play, 1 → 0; added on top of the scroll pose so the two never fight
   const I = { card: reduced ? 0 : 1, usd: reduced ? 0 : 1, php: reduced ? 0 : 1 };
-  if (!reduced) ['card', 'usd', 'php'].forEach((n, i) => gsap.to(I, { [n]: 0, duration: 1.4, delay: 0.1 + i * 0.12, ease: 'power3.out' }));
+  if (!reduced) ['card', 'usd', 'php'].forEach((n, i) => gsap.to(I, { [n]: 0, duration: 2, delay: 0.1 + i * 0.15, ease: 'expo.out' }));
 
   let halfW = 1, halfH = 1, mobile = false, k = 1;
   function resize() {
@@ -356,6 +357,7 @@ export function createScene(canvas, { reduced = false } = {}) {
     // positions are fractions of the width, so narrower desktops shrink the objects with them (poses are tuned at 16:10)
     k = mobile ? Math.min(0.8, halfW / 2.4) : Math.min(1, camera.aspect / 1.6);
     for (const s of streaks) s.primed = false; // positions jump on resize, so no streak
+    for (const m of [card, usd, php, pair]) m.userData.tx = undefined; // and no spring glide or banking
   }
   resize();
   window.addEventListener('resize', resize);
@@ -363,10 +365,29 @@ export function createScene(canvas, { reduced = false } = {}) {
   function X(px) { return mobile ? (px - S.rings.x) * halfW * 1.25 : px * halfW; }
   function Y(py) { return mobile ? py * halfH * 0.62 - halfH * 0.48 : py * halfH; }
 
+  // [stiffness, damping] per frame, damped just short of a bounce; the card is heavier than the coins
+  const SPRING = { card: [0.035, 0.7], usd: [0.05, 0.66], php: [0.05, 0.66], pair: [0.05, 0.66] };
   function place(mesh, p, t, phase, extra = {}, intro = 0) {
-    const bob = reduced ? 0 : Math.sin(t * 0.9 + phase) * 0.04;
-    mesh.position.set(X(p.x), Y(p.y) + bob + (extra.y || 0) - intro * 1.4, p.z);
-    mesh.rotation.set(p.rx + (extra.rx || 0), p.ry + (extra.ry || 0) - intro * 2.4, p.rz + (extra.rz || 0));
+    const u = mesh.userData, still = reduced ? 0 : 1;
+    const z = p.z + (extra.z || 0);
+    // the entrance sweeps in from the right
+    const x = X(p.x) + intro * 3;
+    const y = Y(p.y) + Math.sin(t * 0.9 + phase) * 0.04 * still + (extra.y || 0) - intro * 0.4;
+    // chase the pose with momentum so objects glide and settle; a jump in the pose itself (first frame, resize, a timeline rebuild) lands at once
+    if (reduced || u.tx === undefined || Math.abs(x - u.tx) > halfW) { u.x = x; u.y = y; u.vx = u.vy = 0; }
+    u.tx = x;
+    const [K, D] = SPRING[mesh.name];
+    u.vx = (u.vx + (x - u.x) * K) * D; u.vy = (u.vy + (y - u.y) * K) * D;
+    u.x += u.vx; u.y += u.vy;
+    mesh.position.set(u.x, u.y, z);
+    // turn toward the direction of travel, so a sweeping object banks and catches the light
+    const bx = Math.max(-0.5, Math.min(0.5, u.vx * 5)), by = Math.max(-0.4, Math.min(0.4, -u.vy * 5));
+    const wob = 0.06 * still; // slow precession: a heavy coin never sits perfectly still
+    mesh.rotation.set(
+      p.rx + (extra.rx || 0) + by + Math.sin(t * 0.9 + phase * 2) * wob,
+      p.ry + (extra.ry || 0) + bx - intro * TAU,
+      p.rz + (extra.rz || 0) + Math.cos(t * 0.75 + phase) * wob,
+    );
     mesh.scale.setScalar(Math.max(1e-4, p.s * k * (1 - intro * 0.5)));
     mesh.visible = p.s > 0.01;
   }
@@ -380,9 +401,11 @@ export function createScene(canvas, { reduced = false } = {}) {
     pointer.x += (pointer.tx - pointer.x) * 0.06;
     pointer.y += (pointer.ty - pointer.y) * 0.06;
 
+    scene.environmentRotation.y = t * 0.1; // reflections drift slowly across the metal
+
     place(card, S.card, t, 0, { ry: F.card + pointer.x * 0.18, rx: -pointer.y * 0.12 }, I.card);
-    place(usd, S.usd, t, 1.3, { ry: F.usd }, I.usd);
-    place(php, S.php, t, 2.1, { ry: F.php }, I.php);
+    place(usd, S.usd, t, 1.3, { ry: F.usd, z: LIFT.usd * 0.9, y: LIFT.usd * 0.2 }, I.usd);
+    place(php, S.php, t, 2.1, { ry: F.php, z: LIFT.php * 0.9, y: LIFT.php * 0.2 }, I.php);
     place(pair, S.pair, t, 0.4, { rx: F.pairX, rz: F.pairZ, y: F.lift });
     for (const st of streaks) updateStreak(st, fx);
 
@@ -437,7 +460,12 @@ export function createScene(canvas, { reduced = false } = {}) {
     return ray.intersectObjects([usd, php, pair, card], false).find((h) => h.object.visible)?.object || null;
   };
   function flip(name, turns = 1) {
-    gsap.to(F, { [name]: `+=${Math.PI * turns}`, duration: reduced ? 0 : 0.9, ease: 'power3.out' });
+    if (reduced) { F[name] += Math.PI * turns; return; }
+    // half a turn shows the other face; the extra full turn and the lift give it weight
+    gsap.to(F, { [name]: `+=${Math.PI * turns + TAU}`, duration: 1.6, ease: 'expo.out' });
+    gsap.timeline()
+      .to(LIFT, { [name]: 1, duration: 0.4, ease: 'power2.out' })
+      .to(LIFT, { [name]: 0, duration: 1.1, ease: 'power3.inOut' });
   }
   let drag = null;
   window.addEventListener('pointermove', (e) => {
@@ -472,10 +500,10 @@ export function createScene(canvas, { reduced = false } = {}) {
     if (reduced) { Object.assign(F, { pairX: x, pairZ: z }); return Promise.resolve(result); }
     return new Promise((resolve) => {
       gsap.timeline({ onComplete: () => resolve(result) })
-        .to(F, { pairX: x, duration: 1.25, ease: 'power2.out' }, 0)
-        .to(F, { pairZ: z, duration: 1.25, ease: 'sine.inOut' }, 0)
-        .to(F, { lift: 1.2, duration: 0.55, ease: 'power2.out' }, 0)
-        .to(F, { lift: 0, duration: 0.6, ease: 'power2.in' }, 0.55);
+        .to(F, { pairX: x, duration: 1.6, ease: 'power2.out' }, 0)
+        .to(F, { pairZ: z, duration: 1.6, ease: 'sine.inOut' }, 0)
+        .to(F, { lift: 1.6, duration: 0.7, ease: 'power2.out' }, 0)
+        .to(F, { lift: 0, duration: 0.9, ease: 'power2.in' }, 0.7);
     });
   }
 

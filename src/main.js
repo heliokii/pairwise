@@ -353,7 +353,8 @@ function buildTimeline() {
     }
   });
   tl.set({}, {}, max);
-  ScrollTrigger.create({ animation: tl, start: 0, end: 'max', scrub: reduced ? true : 0.8 });
+  // light scrub: the scene's springs add the rest of the smoothing, with momentum
+  ScrollTrigger.create({ animation: tl, start: 0, end: 'max', scrub: reduced ? true : 0.4 });
 }
 
 function sectionTriggers() {
