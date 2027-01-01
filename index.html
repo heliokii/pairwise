@@ -4,8 +4,18 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>pairwise — the two-currency account</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 24%27%3E%3Ccircle cx=%2711%27 cy=%2712%27 r=%278%27/%3E%3Ccircle cx=%2721%27 cy=%2712%27 r=%277.25%27 fill=%27none%27 stroke=%27black%27 stroke-width=%271.5%27/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 24%27%3E%3Cstyle%3E@media(prefers-color-scheme:dark){circle{filter:invert(1)}}%3C/style%3E%3Ccircle cx=%2711%27 cy=%2712%27 r=%278%27/%3E%3Ccircle cx=%2721%27 cy=%2712%27 r=%277.25%27 fill=%27none%27 stroke=%27black%27 stroke-width=%271.5%27/%3E%3C/svg%3E" />
   <meta name="description" content="pairwise is a design concept for one account that holds US dollars and Philippine pesos. Every figure is illustrative." />
+  <meta name="theme-color" content="#f5f2ec" />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://pairwise-seven-beta.vercel.app/" />
+  <meta property="og:title" content="pairwise — the two-currency account" />
+  <meta property="og:description" content="A design concept for one account that holds US dollars and Philippine pesos. Every figure is illustrative." />
+  <meta property="og:image" content="https://pairwise-seven-beta.vercel.app/og.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="pairwise concept page: Heads, it's dollars. Tails, it's pesos." />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
@@ -27,7 +37,10 @@
     </defs>
   </svg>
 
+  <a class="skip" href="#card">Skip to content</a>
   <canvas id="gl" aria-hidden="true"></canvas>
+  <p class="sr" role="status" data-say></p>
+  <main>
 
   <!-- HERO -->
   <section class="sec hero" id="top" data-pose="hero">
@@ -156,8 +169,8 @@
           <div class="panel-head"><p class="mono lbl">Swap</p><p class="mono lbl"><span class="live"></span>Rate locked <b data-lock>0:30</b></p></div>
           <label class="field">
             <span class="mono lbl">You swap</span>
-            <span class="field-row"><span class="sym" data-from-sym>$</span><input name="swap-amount" data-amount inputmode="decimal" value="500.00" aria-label="Amount to swap" /><span class="cur" data-from-cur>USD</span></span>
-            <span class="mono xs muted">Balance <span data-from-bal>$3,240.18</span></span>
+            <span class="field-row"><span class="sym" data-from-sym>$</span><input name="swap-amount" data-amount inputmode="decimal" autocomplete="off" value="500.00" aria-label="Amount to swap" aria-describedby="swap-bal" /><span class="cur" data-from-cur>USD</span></span>
+            <span class="mono xs muted" id="swap-bal">Balance <span data-from-bal>$3,240.18</span></span>
           </label>
           <div class="swap-mid">
             <button class="icon-btn" type="button" data-dir aria-label="Switch direction"><svg class="i"><use href="#i-updown"/></svg></button>
@@ -181,8 +194,8 @@
       <div class="panel rate-panel">
         <div class="panel-head">
           <p class="mono lbl">USD → PHP <span class="muted">mid-market</span></p>
-          <div class="seg mono" role="tablist" data-range>
-            <button role="tab" aria-selected="true">1D</button><button role="tab" aria-selected="false">1W</button><button role="tab" aria-selected="false">1M</button><button role="tab" aria-selected="false">1Y</button>
+          <div class="seg mono" role="group" aria-label="Chart range" data-range>
+            <button type="button" aria-pressed="true">1D</button><button type="button" aria-pressed="false">1W</button><button type="button" aria-pressed="false">1M</button><button type="button" aria-pressed="false">1Y</button>
           </div>
         </div>
         <div class="rate-body">
@@ -232,7 +245,7 @@
         <div class="panel earn" data-earn>
           <div class="panel-head">
             <p class="mono lbl">Earnings</p>
-            <div class="seg mono" data-earn-cur><button aria-pressed="true" data-cur="USD">USD</button><button aria-pressed="false" data-cur="PHP">PHP</button></div>
+            <div class="seg mono" data-earn-cur role="group" aria-label="Earnings currency"><button aria-pressed="true" data-cur="USD">USD</button><button aria-pressed="false" data-cur="PHP">PHP</button></div>
           </div>
           <div class="earn-top">
             <div>
@@ -280,8 +293,8 @@
             <button type="button" aria-pressed="false" data-name="Paolo Mendoza" data-place="Davao"><span class="ava a5">PM</span>Paolo</button>
           </div>
           <div class="send-row">
-            <label class="field-row big"><span class="sym" data-send-sym>₱</span><input name="send-amount" data-send-amt inputmode="decimal" value="2,000.00" aria-label="Amount to send" /></label>
-            <div class="seg mono" data-send-cur><button type="button" aria-pressed="false" data-cur="USD">USD</button><button type="button" aria-pressed="true" data-cur="PHP">PHP</button></div>
+            <label class="field-row big"><span class="sym" data-send-sym>₱</span><input name="send-amount" data-send-amt inputmode="decimal" autocomplete="off" value="2,000.00" aria-label="Amount to send" /></label>
+            <div class="seg mono" data-send-cur role="group" aria-label="Currency to send"><button type="button" aria-pressed="false" data-cur="USD">USD</button><button type="button" aria-pressed="true" data-cur="PHP">PHP</button></div>
           </div>
           <p class="mono xs muted"><span data-send-to>Lia Santos · Cebu City</span> · fee ₱0.00 · arrives in about 2 s</p>
           <button class="btn btn-dark btn-wide" type="submit"><span data-send-label>Send ₱2,000.00 to Lia</span><span class="dot"><svg class="i"><use href="#i-arrow"/></svg></span></button>
@@ -462,7 +475,7 @@
             <select name="plan" data-join-plan><option>Standard · Ivory</option><option selected>Plus · Graphite</option><option>Reserve · Gold</option></select>
           </label>
           <button class="btn btn-light btn-wide" type="submit"><span data-join-label>Join the list</span><span class="dot"><svg class="i"><use href="#i-arrow"/></svg></span></button>
-          <p class="xs muted" data-join-note>A concept list. No account is opened and nothing is sent.</p>
+          <p class="xs muted" data-join-note role="status">A concept list. No account is opened and nothing is sent.</p>
         </form>
       </div>
     </div>
@@ -484,6 +497,8 @@
       <p class="wordmark" aria-hidden="true">pairwise</p>
     </footer>
   </section>
+
+  </main>
 
   <script type="module" src="/src/main.js"></script>
 </body>

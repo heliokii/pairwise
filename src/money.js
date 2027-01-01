@@ -23,6 +23,19 @@ export function earn(balance, apy) {
   };
 }
 
+export const MAX_AMOUNT = 999_999_999.99;
+
+/** Typed or pasted text to an amount: symbols and commas ignored, capped, two decimals. */
+export function parseAmount(text) {
+  return Math.min(MAX_AMOUNT, round2(parseFloat(String(text).replace(/[^0-9.]/g, '')) || 0));
+}
+
+/** Why `amount` cannot leave `balance`, or '' when it can. */
+export function amountProblem(amount, balance) {
+  if (!amount) return 'Enter an amount';
+  return amount > balance ? 'Not enough balance' : '';
+}
+
 const SYM = { USD: '$', PHP: '₱' };
 export function fmt(n, cur = 'USD', dp = 2) {
   return SYM[cur] + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: dp, maximumFractionDigits: dp });

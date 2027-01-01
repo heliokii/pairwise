@@ -3,7 +3,7 @@ import gsap from 'gsap';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { MotionPathPlugin } from 'gsap/MotionPathPlugin';
 import Lenis from 'lenis';
-import { RATE, APY, swap, earn, fmt } from './money.js';
+import { RATE, APY, swap, earn, fmt, parseAmount, amountProblem } from './money.js';
 import { loadFonts } from './textures.js';
 import { createScene, POSES, LAG } from './scene.js';
 
@@ -11,10 +11,17 @@ gsap.registerPlugin(ScrollTrigger, MotionPathPlugin);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
-const num = (s) => Math.max(0, parseFloat(String(s).replace(/[^0-9.]/g, '')) || 0);
 const two = (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const clock = () => new Date().toTimeString().slice(0, 5);
 const BAL = { USD: 3240.18, PHP: 186402.5 };
+// one polite live region, debounced so typing is not read digit by digit
+let sayT;
+const say = (text) => { clearTimeout(sayT); sayT = setTimeout(() => ($('[data-say]').textContent = text), 600); };
+// marks a submit button and its input when the amount cannot be used
+function flag(input, btn, problem, amt) {
+  input.setAttribute('aria-invalid', !!problem && amt > 0);
+  btn.setAttribute('aria-disabled', !!problem);
+}
 
 /* ---------------- smooth scroll ---------------- */
 let lenis = null;
@@ -61,11 +68,18 @@ function setRate(r) {
 $('[data-range]').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (!b) return;
-  $$('[data-range] button').forEach((x) => x.setAttribute('aria-selected', x === b));
+  $$('[data-range] button').forEach((x) => x.setAttribute('aria-pressed', x === b));
   range = b.textContent.trim();
   drawRate();
 });
 setRate(rate);
+
+/* ---------------- phone menu: closes on pick, outside tap and Escape ---------------- */
+const menu = $('.menu');
+document.addEventListener('click', (e) => { if (!menu.contains(e.target) || e.target.closest('a')) menu.open = false; });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && menu.open) { menu.open = false; $('summary', menu).focus(); }
+});
 setInterval(() => setRate(+(RATE + (Math.random() - 0.5) * 0.08).toFixed(2)), 4000);
 
 /* ---------------- earned today (hero chip) ---------------- */
@@ -98,8 +112,10 @@ let from = 'USD', locked = rate, lockLeft = 30;
 function updateSwap() {
   const to = from === 'USD' ? 'PHP' : 'USD';
   const r = from === 'USD' ? locked : 1 / locked;
-  const amt = num(amountIn.value);
+  const amt = parseAmount(amountIn.value);
   const { fee, received } = swap(amt, r);
+  const problem = amountProblem(amt, BAL[from]);
+  flag(amountIn, $('[data-swap] .btn'), problem, amt);
   $('[data-from-sym]').textContent = from === 'USD' ? '$' : '₱';
   $('[data-from-cur]').textContent = from;
   $('[data-to-cur]').textContent = to;
@@ -108,24 +124,26 @@ function updateSwap() {
   $('[data-fee]').textContent = fmt(fee, from);
   $('[data-pair-rate]').textContent = from === 'USD' ? locked.toFixed(2) : (1 / locked).toFixed(5);
   $('[data-rate-line]').textContent = `1 ${from} = ${from === 'USD' ? locked.toFixed(2) : (1 / locked).toFixed(5)} ${to}`;
-  $('[data-swap-label]').textContent = `Swap ${fmt(amt, from)} to ${to}`;
+  $('[data-swap-label]').textContent = problem || `Swap ${fmt(amt, from)} to ${to}`;
 
   const after = { ...BAL };
-  after[from] -= amt; after[to] += received;
+  if (!problem) { after[from] -= amt; after[to] += received; }
   $('[data-after-usd]').textContent = fmt(after.USD, 'USD');
   $('[data-after-php]').textContent = fmt(after.PHP, 'PHP');
-  const d = (cur) => (cur === from ? '−' : '+') + fmt(cur === from ? amt : received, cur);
+  const d = (cur) => (problem ? 'No change' : (cur === from ? '−' : '+') + fmt(cur === from ? amt : received, cur));
   $('[data-delta-usd]').textContent = d('USD');
   $('[data-delta-php]').textContent = d('PHP');
   $('[data-delta-usd]').className = 'mono xs ' + (from === 'USD' ? 'muted' : 'up');
   $('[data-delta-php]').className = 'mono xs ' + (from === 'PHP' ? 'muted' : 'up');
 }
-amountIn.addEventListener('input', updateSwap);
-amountIn.addEventListener('blur', () => { amountIn.value = two(num(amountIn.value)); });
+const saySwap = () => say(amountProblem(parseAmount(amountIn.value), BAL[from]) || `You get ${$('[data-received]').textContent}`);
+amountIn.addEventListener('input', () => { updateSwap(); saySwap(); });
+amountIn.addEventListener('blur', () => { amountIn.value = two(parseAmount(amountIn.value)); });
 $('[data-dir]').addEventListener('click', () => {
   from = from === 'USD' ? 'PHP' : 'USD';
   amountIn.value = from === 'USD' ? '500.00' : '25,000.00';
   updateSwap();
+  saySwap();
 });
 setInterval(() => {
   lockLeft = lockLeft > 1 ? lockLeft - 1 : 30;
@@ -134,7 +152,7 @@ setInterval(() => {
 }, 1000);
 $('[data-swap]').addEventListener('submit', (e) => {
   e.preventDefault();
-  if (!num(amountIn.value)) return amountIn.focus();
+  if (amountProblem(parseAmount(amountIn.value), BAL[from])) { saySwap(); return amountIn.focus(); }
   lenis ? lenis.scrollTo('#settle', { duration: 1.2 }) : $('#settle').scrollIntoView();
 });
 updateSwap();
@@ -160,6 +178,7 @@ function updateEarn() {
   const bal = +rangeIn.value;
   earnNow = earn(bal, APY[ecur]);
   $('[data-earn-bal]').textContent = fmt(bal, ecur, 0);
+  rangeIn.setAttribute('aria-valuetext', fmt(bal, ecur, 0));
   $('[data-earn-total]').textContent = fmt(earnNow.total, ecur);
   $('[data-earn-year]').textContent = '+' + fmt(earnNow.year, ecur);
   $('[data-earn-avg]').textContent = '+' + fmt(earnNow.year / 12, ecur);
@@ -190,12 +209,16 @@ let scur = 'PHP';
 const person = () => $('[data-people] [aria-pressed="true"]');
 function updateSend() {
   const p = person();
-  const amt = num(sendIn.value);
+  const amt = parseAmount(sendIn.value);
+  const problem = amountProblem(amt, BAL[scur]);
+  const btn = $('[data-send] .btn');
+  btn.classList.remove('sent');
+  flag(sendIn, btn, problem, amt);
   $('[data-send-sym]').textContent = scur === 'USD' ? '$' : '₱';
   $('[data-send-bal]').textContent = fmt(BAL[scur], scur);
   $('[data-send] .person small').textContent = scur === 'USD' ? 'Dollar balance' : 'Peso balance';
   $('[data-send-to]').textContent = `${p.dataset.name} · ${p.dataset.place}`;
-  $('[data-send-label]').textContent = `Send ${fmt(amt, scur)} to ${p.dataset.name.split(' ')[0]}`;
+  $('[data-send-label]').textContent = problem || `Send ${fmt(amt, scur)} to ${p.dataset.name.split(' ')[0]}`;
 }
 $('[data-people]').addEventListener('click', (e) => {
   const b = e.target.closest('button');
@@ -211,15 +234,24 @@ $('[data-send-cur]').addEventListener('click', (e) => {
   sendIn.value = scur === 'USD' ? '40.00' : '2,000.00';
   updateSend();
 });
-sendIn.addEventListener('input', updateSend);
-sendIn.addEventListener('blur', () => { sendIn.value = two(num(sendIn.value)); });
+sendIn.addEventListener('input', () => {
+  updateSend();
+  const problem = amountProblem(parseAmount(sendIn.value), BAL[scur]);
+  if (problem) say(problem);
+});
+sendIn.addEventListener('blur', () => { sendIn.value = two(parseAmount(sendIn.value)); });
+let sentT;
 $('[data-send]').addEventListener('submit', (e) => {
   e.preventDefault();
   const btn = e.submitter || $('[data-send] .btn');
-  if (!num(sendIn.value)) return sendIn.focus();
+  const problem = amountProblem(parseAmount(sendIn.value), BAL[scur]);
+  if (problem) { say(problem); return sendIn.focus(); }
+  if (btn.classList.contains('sent')) return;
   btn.classList.add('sent');
   $('[data-send-label]').textContent = `Sent to ${person().dataset.name.split(' ')[0]} · 1.9 s`;
-  setTimeout(() => { btn.classList.remove('sent'); updateSend(); }, 2400);
+  say($('[data-send-label]').textContent);
+  clearTimeout(sentT);
+  sentT = setTimeout(updateSend, 2400);
 });
 updateSend();
 
@@ -290,6 +322,7 @@ $('[data-toss]').addEventListener('click', async (e) => {
   $('[data-tosses]').textContent = total;
   $('[data-tally-bar]').style.width = `${(tally.heads / total) * 100}%`;
   $('[data-toss-label]').textContent = side === 'heads' ? 'Heads, dollars. Toss again' : 'Tails, pesos. Toss again';
+  say(`${side === 'heads' ? 'Heads, dollars' : 'Tails, pesos'}. ${total} tosses`);
   btn.disabled = false;
 });
 $('[data-join]').addEventListener('submit', (e) => {
@@ -381,6 +414,7 @@ async function init() {
   } catch (err) {
     console.warn('3D scene unavailable, page stays static', err);
     $('#gl').remove();
+    document.documentElement.classList.add('no-gl');
   }
   ScrollTrigger.refresh();
   let rt, lastW = innerWidth, lastH = innerHeight;
